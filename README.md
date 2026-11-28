@@ -1,11 +1,14 @@
 # DocuRecon AI — Customs Manifest, WCO NLP Tariff & ERP Audit Workbench
 
+[![Live Demo](https://img.shields.io/badge/Live%20App-docurecon--ai.onrender.com-065F46?style=flat-square&logo=render&logoColor=white)](https://docurecon-ai.onrender.com)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![WCO HS Codes](https://img.shields.io/badge/WCO%20HS%20Index-6%2C940%20Codes-065F46?style=flat-square)](#official-public-trade-data-provenance)
 [![UN/LOCODE](https://img.shields.io/badge/UN%2FLOCODE-17%2C647%20Seaports-111315?style=flat-square)](#official-public-trade-data-provenance)
 [![Tests](https://img.shields.io/badge/Tests-10%2F10%20Passing-065F46?style=flat-square)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/License-MIT-111315?style=flat-square)](LICENSE)
+
+**Live Workbench:** https://docurecon-ai.onrender.com · **Swagger API Docs:** https://docurecon-ai.onrender.com/docs
 
 A precision customs compliance, trade fraud scoring, and multilingual shipping document reconciliation workbench built with **Python, FastAPI, Scikit-Learn, pypdf, and SQLite**. Parses genuine **PDF, TXT, CSV, and JSON** shipping documents in **English, Portuguese, and French**, classifies commodities against **6,940 official WCO HS Tariff Codes**, validates ports against **17,647 official UN/LOCODE Seaports**, verifies **ISO 6346 container check digits**, audits **FOB/CIF cargo valuation**, and cross-matches every dimension against a live **SAP Purchase Order ledger**.
 
