@@ -13,6 +13,7 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+reports/
 data/raw/
 .DS_Store
 Thumbs.db

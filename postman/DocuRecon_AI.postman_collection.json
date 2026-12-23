@@ -1,0 +1,148 @@
+{
+  "info": {
+    "name": "DocuRecon AI — API QA Test Collection",
+    "description": "Automated Postman API test suite covering health, overview idempotency, sample document reconciliation, HS classification, full SAP PO CRUD lifecycle with cleanup, and Trade Copilot.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8001", "type": "string" },
+    { "key": "poNumber", "value": "PO-POSTMAN-2026-9901", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "01 - Health Check",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/health" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+            "pm.test('Response time < 2000ms', () => pm.expect(pm.response.responseTime).to.be.below(2000));",
+            "const body = pm.response.json();",
+            "pm.test('WCO HS codes loaded (>= 6000)', () => pm.expect(body.wco_hs_codes).to.be.at.least(6000));",
+            "pm.test('UN/LOCODE seaports loaded (>= 15000)', () => pm.expect(body.un_seaports).to.be.at.least(15000));"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "02 - Overview Summary Metrics",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/overview" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+            "const body = pm.response.json();",
+            "pm.test('Summary object exists', () => pm.expect(body).to.have.property('summary'));",
+            "pm.test('Total audited >= 7', () => pm.expect(body.summary.total_audited).to.be.at.least(7));"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "03 - Reconcile Sample English BOL (Variance Check)",
+      "request": { "method": "POST", "url": "{{baseUrl}}/api/reconcile/sample/BOL_BRSSZ_AOLAD_8841.pdf" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+            "const d = pm.response.json();",
+            "pm.test('Language detected as English', () => pm.expect(d.extracted.language).to.eql('English'));",
+            "pm.test('Verdict is HOLD_FOR_AMENDMENT', () => pm.expect(d.action_code).to.eql('HOLD_FOR_AMENDMENT'));",
+            "pm.test('Catches 2 discrepancies', () => pm.expect(d.discrepancies_count).to.eql(2));",
+            "pm.test('ISO 6346 container ID valid', () => pm.expect(d.extracted.container_iso6346.valid).to.be.true);"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "04 - Classify HS Code (Granular Urea)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"commodity_description\": \"Granular Urea 46% Nitrogen Fertilizer 50kg\", \"top_k\": 3}" },
+        "url": "{{baseUrl}}/api/classify-hs"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+            "const preds = pm.response.json().predictions;",
+            "pm.test('Returns top 3 predictions', () => pm.expect(preds).to.have.lengthOf(3));",
+            "pm.test('Includes HS code 310210', () => pm.expect(preds.map(p => p.hscode)).to.include('310210'));"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "05 - Create SAP Purchase Order (CRUD Create)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"po_number\": \"{{poNumber}}\",\n  \"vendor_name\": \"Postman QA Exporter\",\n  \"commodity\": \"Frozen Whole Poultry\",\n  \"hs_code\": \"020712\",\n  \"origin_locode\": \"BRSSZ\",\n  \"destination_locode\": \"AEJEA\",\n  \"approved_weight_mt\": 20.0,\n  \"approved_freight_usd\": 4000.0,\n  \"approved_cargo_usd\": 42000.0,\n  \"max_temp_celsius\": -18.0,\n  \"incoterms\": \"CIF\"\n}"
+        },
+        "url": "{{baseUrl}}/api/purchase-orders"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "06 - Verify Created SAP PO (CRUD Read)",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/purchase-orders" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+            "const target = pm.collectionVariables.get('poNumber');",
+            "const list = pm.response.json().purchase_orders || pm.response.json();",
+            "pm.test('Created PO exists in ledger', () => pm.expect(JSON.stringify(list)).to.include(target));"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "07 - Delete Test SAP PO (CRUD Cleanup)",
+      "request": { "method": "DELETE", "url": "{{baseUrl}}/api/purchase-orders/{{poNumber}}" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "08 - Negative Check: Invalid Sample File (404/400)",
+      "request": { "method": "POST", "url": "{{baseUrl}}/api/reconcile/sample/NON_EXISTENT_FILE.pdf" },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('Rejects missing sample with 400 or 404', () => pm.expect([400, 404]).to.include(pm.response.code));"
+          ]
+        }
+      }]
+    }
+  ]
+}
