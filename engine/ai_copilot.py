@@ -1,7 +1,7 @@
 """
-DocuRecon AI — Grounded Trade Compliance & Customs Intelligence Copilot (v4.0)
-Uses deduplicated unique shipment audits + Hierarchy WCO HS NLP Classifier.
-Supports optional live Gemini API via `.env` (GEMINI_API_KEY) with deterministic local fallback.
+DocuRecon — Audit Query Assistant (Deterministic Rules + Optional Gemini LLM)
+Queries the deduplicated SQLite audit ledger and WCO HS TF-IDF classifier directly.
+Falls back cleanly to keyword-based rules when GEMINI_API_KEY is not configured.
 """
 
 import json

@@ -1,8 +1,14 @@
 """
-DocuRecon AI — Multi-Factor Trade Fraud Risk Scorer & Automated Legal Debit Note Generator (v4.0)
-Scores each shipment (0-100) across freight overcharge, cargo over/under-invoicing,
-WCO HS tariff misclassification, cargo weight tampering, cold-chain thermal failure,
-UN/LOCODE corridor deviation, and ISO 6346 container check-digit validity.
+DocuRecon — Deterministic Compliance Risk Scorer & Dispute Notice Generator
+Scores each shipment (0-100) using transparent rule weights that sum exactly to 100:
+  - Carrier Freight Overcharge:    0-20 pts
+  - Cargo Valuation Variance:      0-15 pts
+  - WCO HS Tariff Compliance:      0-20 pts
+  - Cargo Weight Variance:         0-15 pts
+  - Cold-Chain Thermal Integrity:  0-20 pts
+  - Port & Container Integrity:    0-10 pts (6 port mismatch + 4 invalid ISO 6346)
+
+Note: This is a deterministic compliance checklist, not a trained ML fraud model.
 """
 
 from datetime import datetime, timezone
@@ -26,17 +32,17 @@ def compute_trade_risk(
     factors: List[Dict[str, Any]] = []
     score = 0.0
 
-    # 1. Carrier Freight Overcharge (0-30 pts)
+    # 1. Carrier Freight Overcharge (0-20 pts)
     if freight_var_usd > 50:
-        pts = min(30.0, round(10.0 + abs(freight_var_pct) * 1.0, 1))
+        pts = min(20.0, round(8.0 + abs(freight_var_pct) * 0.8, 1))
         score += pts
         factors.append(
             {
                 "factor": "Carrier Freight Overcharge",
                 "points": pts,
-                "max_points": 30,
+                "max_points": 20,
                 "detail": f"+${freight_var_usd:,.2f} (+{freight_var_pct}%) above contracted PO rate",
-                "level": "high" if pts >= 20 else "medium",
+                "level": "high" if pts >= 14 else "medium",
             }
         )
     else:
@@ -44,22 +50,22 @@ def compute_trade_risk(
             {
                 "factor": "Carrier Freight Overcharge",
                 "points": 0,
-                "max_points": 30,
+                "max_points": 20,
                 "detail": "Matches contracted freight terms",
                 "level": "low",
             }
         )
 
-    # 2. Cargo Valuation / Invoice Fraud (0-25 pts)
+    # 2. Cargo Valuation Variance (0-15 pts)
     if abs(cargo_var_pct) > 1.5 and abs(cargo_var_usd) > 100:
-        pts = min(25.0, round(10.0 + abs(cargo_var_pct) * 2.2, 1))
+        pts = min(15.0, round(6.0 + abs(cargo_var_pct) * 1.4, 1))
         score += pts
         direction = "Over-invoiced" if cargo_var_usd > 0 else "Under-invoiced"
         factors.append(
             {
                 "factor": "Customs Cargo Valuation",
                 "points": pts,
-                "max_points": 25,
+                "max_points": 15,
                 "detail": f"{direction} by {cargo_var_usd:+,.2f} USD ({cargo_var_pct:+.1f}%)",
                 "level": "high" if abs(cargo_var_pct) >= 5.0 else "medium",
             }
@@ -69,34 +75,34 @@ def compute_trade_risk(
             {
                 "factor": "Customs Cargo Valuation",
                 "points": 0,
-                "max_points": 25,
-                "detail": "Invoice value matches authorized SAP PO",
+                "max_points": 15,
+                "detail": "Invoice value matches authorized PO",
                 "level": "low",
             }
         )
 
-    # 3. WCO HS Tariff Classification (0-25 pts)
+    # 3. WCO HS Tariff Classification (0-20 pts)
     if not hs_match:
-        pts = 25.0
+        pts = 20.0
         score += pts
         factors.append(
             {
                 "factor": "WCO HS Tariff Compliance",
                 "points": pts,
-                "max_points": 25,
-                "detail": "Declared HS code conflicts with SAP PO & duty schedule",
+                "max_points": 20,
+                "detail": "Declared HS code conflicts with PO & WCO registry",
                 "level": "high",
             }
         )
     elif not ai_tariff_match:
-        pts = 8.0
+        pts = 6.0
         score += pts
         factors.append(
             {
                 "factor": "WCO HS Tariff Compliance",
                 "points": pts,
-                "max_points": 25,
-                "detail": "Matches PO but NLP semantic classifier suggests review",
+                "max_points": 20,
+                "detail": "Matches PO but TF-IDF classifier suggests manual review",
                 "level": "medium",
             }
         )
@@ -105,21 +111,21 @@ def compute_trade_risk(
             {
                 "factor": "WCO HS Tariff Compliance",
                 "points": 0,
-                "max_points": 25,
-                "detail": "Verified against official WCO registry & NLP model",
+                "max_points": 20,
+                "detail": "Verified against official WCO registry & TF-IDF check",
                 "level": "low",
             }
         )
 
-    # 4. Cargo Weight Tolerance (0-20 pts)
+    # 4. Cargo Weight Tolerance (0-15 pts)
     if abs(weight_var_pct) > 1.0:
-        pts = min(20.0, round(6.0 + abs(weight_var_pct) * 3.5, 1))
+        pts = min(15.0, round(5.0 + abs(weight_var_pct) * 2.5, 1))
         score += pts
         factors.append(
             {
                 "factor": "Cargo Weight Variance",
                 "points": pts,
-                "max_points": 20,
+                "max_points": 15,
                 "detail": f"{weight_var_pct:+.1f}% variance exceeds 1.0% tolerance",
                 "level": "high" if abs(weight_var_pct) >= 3.0 else "medium",
             }
@@ -129,21 +135,21 @@ def compute_trade_risk(
             {
                 "factor": "Cargo Weight Variance",
                 "points": 0,
-                "max_points": 20,
+                "max_points": 15,
                 "detail": "Within 1.0% customs weight tolerance",
                 "level": "low",
             }
         )
 
-    # 5. Cold-Chain Thermal Integrity (0-30 pts)
+    # 5. Cold-Chain Thermal Integrity (0-20 pts)
     if temp_breach:
-        pts = 30.0
+        pts = 20.0
         score += pts
         factors.append(
             {
                 "factor": "Cold-Chain Thermal Integrity",
                 "points": pts,
-                "max_points": 30,
+                "max_points": 20,
                 "detail": f"Logged {extracted['reefer_temp_celsius']}°C exceeding {po['max_temp_celsius']}°C limit",
                 "level": "high",
             }
@@ -153,14 +159,14 @@ def compute_trade_risk(
             {
                 "factor": "Cold-Chain Thermal Integrity",
                 "points": 0,
-                "max_points": 30,
+                "max_points": 20,
                 "detail": "Within authorized temperature band",
                 "level": "low",
             }
         )
 
-    # 6. UN/LOCODE Corridor & ISO 6346 Container Integrity (0-15 pts)
-    corridor_pts = (10.0 if not route_match else 0.0) + (5.0 if not iso_valid else 0.0)
+    # 6. UN/LOCODE Corridor & ISO 6346 Container Integrity (0-10 pts)
+    corridor_pts = (6.0 if not route_match else 0.0) + (4.0 if not iso_valid else 0.0)
     score += corridor_pts
     if corridor_pts > 0:
         notes = []
@@ -172,7 +178,7 @@ def compute_trade_risk(
             {
                 "factor": "Port & Container Integrity",
                 "points": corridor_pts,
-                "max_points": 15,
+                "max_points": 10,
                 "detail": " · ".join(notes),
                 "level": "medium",
             }
@@ -182,16 +188,17 @@ def compute_trade_risk(
             {
                 "factor": "Port & Container Integrity",
                 "points": 0,
-                "max_points": 15,
+                "max_points": 10,
                 "detail": "UN/LOCODE seaports & ISO 6346 container verified",
                 "level": "low",
             }
         )
 
-    final_score = int(min(100, round(score)))
-    if final_score >= 55:
+    max_possible = sum(f["max_points"] for f in factors)
+    final_score = int(min(max_possible, round(score)))
+    if final_score >= 50:
         tier = "Critical Risk"
-    elif final_score >= 28:
+    elif final_score >= 25:
         tier = "Elevated Risk"
     elif final_score >= 10:
         tier = "Moderate Watch"
@@ -200,6 +207,8 @@ def compute_trade_risk(
 
     return {
         "score": final_score,
+        "max_score": max_possible,
+        "model": "deterministic_rule_weights_v1",
         "tier": tier,
         "factors": factors,
     }

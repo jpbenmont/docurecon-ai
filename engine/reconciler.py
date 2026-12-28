@@ -1,10 +1,10 @@
 """
-DocuRecon AI — Customs & ERP Reconciliation Engine (v4.0)
+DocuRecon — Shipping Document & Purchase Order Reconciliation Engine
 Cross-matches parsed shipping documents against:
-  1. Authorized SAP Purchase Orders (SQLite)
-  2. Official WCO Harmonized System Tariff Codes (SQLite) + Hierarchy NLP Classifier
+  1. Purchase Orders stored in SQLite
+  2. Official WCO Harmonized System Tariff Codes (SQLite) + Word/Char TF-IDF Classifier
   3. Official UN/LOCODE Maritime Seaports (SQLite)
-  4. Cargo Valuation (FOB/CIF) Invoice Integrity & ISO 6346 Container Check Digit
+  4. Cargo Valuation (FOB/CIF) variance checks & ISO 6346 Container Check Digit
 """
 
 import hashlib

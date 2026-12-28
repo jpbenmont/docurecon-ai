@@ -32,7 +32,7 @@ jobs:
           if [ ! -f data/docurecon.db ]; then python scripts/download_reference_data.py; fi
           if [ ! -f sample_docs/INV_RUNVS_AEJEA_6042.pdf ]; then python scripts/generate_sample_docs.py; fi
 
-      - name: Run API & Unit Integration Tests (10 tests)
+      - name: Run API & Unit Integration Tests
         run: python -m unittest tests/test_docurecon.py -v
 
       - name: Start DocuRecon AI server for UI tests
@@ -48,7 +48,7 @@ jobs:
           cat server.log
           exit 1
 
-      - name: Run Headless Selenium WebDriver + Pytest UI Tests (8 tests)
+      - name: Run Headless Selenium WebDriver + Pytest UI Tests
         env:
           DOCURECON_BASE_URL: http://127.0.0.1:8001
         run: |

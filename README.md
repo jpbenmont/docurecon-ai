@@ -1,77 +1,86 @@
-# DocuRecon AI — Customs Manifest, WCO NLP Tariff & ERP Audit Workbench
+# DocuRecon — Shipping Document & PO Reconciliation API
 
 [![CI](https://github.com/jpbenmont/docurecon-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/jpbenmont/docurecon-ai/actions/workflows/ci.yml)
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
+[![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![WCO HS Codes](https://img.shields.io/badge/WCO%20HS%20Index-6%2C940%20Codes-065F46?style=flat-square)](#official-public-trade-data-provenance)
-[![UN/LOCODE](https://img.shields.io/badge/UN%2FLOCODE-17%2C647%20Seaports-111315?style=flat-square)](#official-public-trade-data-provenance)
-[![Tests](https://img.shields.io/badge/Tests-18%2F18%20Passing%20(10%20API%20%2B%208%20UI)-065F46?style=flat-square)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/License-MIT-111315?style=flat-square)](LICENSE)
 
-A precision customs compliance, trade fraud scoring, and multilingual shipping document reconciliation workbench built with **Python, FastAPI, Scikit-Learn, pypdf, and SQLite**. Parses genuine **PDF, TXT, CSV, and JSON** shipping documents in **English, Portuguese, and French**, classifies commodities against **6,940 official WCO HS Tariff Codes**, validates ports against **17,647 official UN/LOCODE Seaports**, verifies **ISO 6346 container check digits**, audits **FOB/CIF cargo valuation**, and cross-matches every dimension against a live **SAP Purchase Order ledger**.
+A local/demo web application and FastAPI service that parses **text-selectable** PDF/TXT/CSV/JSON shipping documents (English, Portuguese, French), looks up reference data against **official WCO HS codes (`6,940`)** and **UN/LOCODE seaports (`17,647`)**, validates **ISO 6346 container check digits**, and checks declared fields against purchase orders stored in SQLite.
 
 ---
 
-## System Architecture
+## What It Actually Does
+
+| Component | Real Implementation |
+| :--- | :--- |
+| **Document Parser** (`engine/parser.py`) | Regex + `pypdf` text extraction with EU/US decimal normalization (`5.120,00` and `5,120.00`), KG→MT conversion, and real ISO 6346 check-digit verification. |
+| **Reference Lookup & Tariff Suggestion** (`engine/tariff_classifier.py`) | SQLite lookup of `6,940` WCO HS codes and `17,647` UN/LOCODE ports, plus a dual Word (1,2) + Char-WB (3,5) TF-IDF similarity ranker for suggesting candidate HS codes. |
+| **PO Reconciliation & Compliance Score** (`engine/reconciler.py`, `engine/risk_scorer.py`) | Compares 8 fields against a stored PO record and calculates a **deterministic 0–100 weighted rule score** whose factor ceilings sum exactly to 100 (`20` freight + `15` cargo valuation + `20` HS tariff + `15` weight + `20` temperature + `10` port/container). |
+| **Dispute Notice Drafts** | Generates plain-text discrepancy/debit-note templates in English, Portuguese, or French. |
+| **Query Assistant** (`engine/ai_copilot.py`) | Deterministic keyword-routed queries over SQLite audit rows and TF-IDF lookups; optionally calls Gemini 2.5 Flash if `GEMINI_API_KEY` is set in `.env`. |
+| **API Hardening & QA** | File extension allowlist, 10 MB upload cap (`413`), per-file batch error isolation, configurable CORS (`ALLOWED_ORIGINS`), `X-Request-ID` logging, non-root `Dockerfile`, `unittest` API suite, headless `Selenium + Pytest` UI suite, Postman v2.1 collection, and GitHub Actions CI. |
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    A["Multilingual PDF / TXT / CSV\n(EN · PT · FR Manifests)"] --> B["pypdf Parser +\nEU/US Decimals + ISO 6346"]
-    C["Official WCO HS (6,940)\n& UN/LOCODE (17,647)"] --> D[("SQLite Trade DB\n+ SAP PO Ledger")]
-    B --> E["Hierarchy Word+Char\nTF-IDF Tariff Classifier"]
+    A["Text PDF / TXT / CSV / JSON"] --> B["pypdf + Regex Parser\n+ ISO 6346 Check Digit"]
+    C["WCO HS (6,940)\n& UN/LOCODE (17,647)"] --> D[("SQLite DB\n+ PO Records")]
+    B --> E["TF-IDF HS Lookup"]
     D --> E
-    B --> F["8-Dimension ERP Audit &\n0-100 Fraud Risk Scorer"]
+    B --> F["8-Field PO Checker\n+ Weighted Rule Score (0-100)"]
     D --> F
     E --> F
-    F --> G["Split-Pane Workbench\n+ EN/PT/FR Debit Notes\n+ SAP INVOIC02 IDoc"]
+    F --> G["Web UI · Audit CSV\n· ERP-Format JSON Export"]
 ```
 
 ---
 
-## Core Production Capabilities
+## Honest Limitations (What This Does NOT Do)
 
-| Module | What It Does |
-| :--- | :--- |
-| **1. Split-Pane Document Workbench** | Drag-and-drop single or multi-file batch `.pdf`, `.txt`, `.csv`, `.json` manifests. Live `pypdf` extraction with inline pass/warn/fail highlights synchronized with the 8-dimension ERP audit table. |
-| **2. Hierarchy WCO HS NLP Classifier (`6,940` Codes)** | Dual **Word (1,2) + Char-WB (3,5) TF-IDF** ensemble joining 6-digit WCO subheadings with their 4-digit headings and 2-digit chapters, plus multilingual **EN / PT / FR** trade synonym normalization. |
-| **3. 8-Dimension ERP & Fraud Audit (`0–100` Score)** | Audits Shipper Entity (token-set matching), WCO HS Tariff, UN/LOCODE Maritime Corridor, Gross Weight (1% tolerance + KG→MT), Ocean Freight Surcharges, **FOB/CIF Cargo Valuation (1.5% over/under-invoicing check)**, Cold-Chain Reefer Temperature, and **ISO 6346 Container Check Digit**. |
-| **4. Automated Multilingual Carrier Debit Notes** | Drafts formal carrier dispute & credit-note notices in **English, Portuguese, or French** with 1-click Copy, `.txt` Download, and `mailto:` launch. |
-| **5. Deduplicated Audit Ledger & SAP PO CRUD** | Full Create/Edit/Delete SAP Purchase Order management, deduplicated unique-shipment financial metrics (zero double-counting on re-audits), CSV ledger export, and `INVOIC02_CUSTOMS_RECON` SAP JSON payloads. |
-
----
-
-## Included Multilingual Sample Documents (`sample_docs/`)
-
-* `BOL_BRSSZ_AOLAD_8841.pdf` *(EN · Santos → Luanda)* — Catches **+0.80 MT** weight variance & **+$750** freight surcharge (`HOLD_FOR_AMENDMENT`).
-* `FATURA_COMERCIAL_BRPNG_AOLAD_9104.pdf` *(PT · Paranagua → Luanda)* — 100% verified beef shipment (`APPROVE_GREEN_CHANNEL`).
-* `FATURA_DISCREPANCIA_BRSSZ_AOLAD_9318.pdf` *(PT · Santos → Luanda)* — Parses European decimals (`5.120,00`, `38.900,00`), catches **+$620** freight surcharge + **+$3,400** FOB over-invoicing, and auto-drafts a **Portuguese Nota de Débito**.
-* `BORDEREAU_CNSGH_AOLAD_7729.pdf` *(FR · Shanghai → Luanda)* — Catches **-15.4°C** cold-chain thermal breach (`QUARANTINE_VET_INSPECTION`).
-* `INV_INNSA_AEJEA_4410.pdf` *(EN · Nhava Sheva → Jebel Ali)* — Auto-converts `25,000 KG → 25.00 MT` and catches **HS Tariff mismatch (`1006.40` vs `1006.30`)** + **+$380** freight overcharge.
-* `INV_RUNVS_AEJEA_6042.pdf` *(EN · Novorossiysk → Jebel Ali)* — Bulk **Granular Urea 46% N Fertilizer** (`HS 3102.10`), 100% verified (`APPROVE_GREEN_CHANNEL`).
-* `MANIFEST_NLRTM_NGLOS_5520.txt` *(EN · Rotterdam → Lagos)* — 100% compliant dairy manifest (`APPROVE_GREEN_CHANNEL`).
+- **No OCR:** Works on text-selectable PDFs/text files only. Scanned image PDFs are not supported yet.
+- **Synthetic sample documents:** Files under `sample_docs/` are cleanly generated via `scripts/generate_sample_docs.py` for repeatable testing, not messy real-world scans.
+- **Not an ML fraud detector:** The 0–100 compliance score is a transparent, hardcoded rule checklist — not a trained fraud classifier.
+- **No live SAP integration:** The `/api/audits/{audit_ref}/sap-json` endpoint exports a *schema-compatible JSON payload* (`INVOIC02_CUSTOMS_RECON` shape); there is no live SAP RFC, OData, or IDoc connection.
+- **No user authentication:** Intended as a single-tenant local/portfolio application (SQLite backend). Use PostgreSQL, auth, and object storage before deploying multi-tenant in production.
+- **No hosted demo URL:** Run locally or via Docker below.
 
 ---
 
 ## Quick Start
 
+### Local (Python 3.11+)
 ```bash
-# 1. Install dependencies
 pip install -r requirements.txt
-
-# 2. Download official WCO HS Codes & UN/LOCODE Seaports into SQLite
-python scripts/download_reference_data.py
-
-# 3. Generate real multilingual sample PDFs (with valid ISO 6346 container IDs)
-python scripts/generate_sample_docs.py
-
-# 4. Run the application
-python app.py
-# Workbench: http://127.0.0.1:8001 | Swagger Docs: http://127.0.0.1:8001/docs
-
-# 5. Run automated tests (10/10 passing)
-python -m unittest discover -s tests -v
+python scripts/download_reference_data.py   # builds SQLite WCO HS & UN/LOCODE tables
+python scripts/generate_sample_docs.py      # generates sample PDFs/TXT in sample_docs/
+uvicorn app:app --host 127.0.0.1 --port 8001
+# UI: http://127.0.0.1:8001 | OpenAPI docs: http://127.0.0.1:8001/docs
 ```
 
-## Deploy to Render.com
+### Docker
+```bash
+docker build -t docurecon .
+docker run --rm -p 8001:8001 -e ALLOWED_ORIGINS=http://localhost:8001 docurecon
+```
 
-Includes `render.yaml` with automatic health checks (`/api/health`), `$PORT` binding, and automatic WCO NLP index verification on startup.
+### Environment Variables
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `PORT` | `8001` | HTTP bind port |
+| `HOST` | `127.0.0.1` | Bind interface |
+| `ALLOWED_ORIGINS` | `http://127.0.0.1:8001,http://localhost:8001` | Comma-separated CORS origins |
+| `MAX_UPLOAD_MB` | `10` | Per-file upload cap (returns HTTP `413` above limit) |
+| `MAX_BATCH_FILES` | `20` | Max files per `/api/reconcile/batch` request |
+| `GEMINI_API_KEY` | *(optional)* | Enables optional LLM synthesis in `/api/copilot` |
+
+### Run Tests
+```bash
+# API & validation tests
+python -m unittest discover -s tests -p "test_docurecon.py" -v
+
+# Headless Selenium + Pytest UI tests (requires Chrome/Chromium)
+pytest tests/test_ui_selenium.py -v --html=reports/selenium_report.html --self-contained-html
+```

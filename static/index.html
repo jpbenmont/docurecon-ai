@@ -101,7 +101,7 @@
             </div>
             <div class="header-controls">
               <span class="tag tag-neutral" id="wbActionTag">READY</span>
-              <button class="btn btn-outline btn-sm" id="btnShowSapJson">SAP IDoc JSON</button>
+              <button class="btn btn-outline btn-sm" id="btnShowSapJson">ERP JSON Export</button>
             </div>
           </div>
 
@@ -112,7 +112,7 @@
             <div class="sub-card">
               <div class="risk-header">
                 <div>
-                  <div class="section-label" style="margin-bottom:2px;">Multi-Factor Trade Risk Score</div>
+                  <div class="section-label" style="margin-bottom:2px;">Compliance Risk Score (Rule Weights: 100 max)</div>
                   <div style="font-size:12.5px;font-weight:600;" id="riskTierLabel">--</div>
                 </div>
                 <div class="risk-score-big" id="riskScoreNum">--</div>
@@ -165,7 +165,7 @@
           <!-- SAP IDoc JSON Panel -->
           <div id="sapPanel" style="display:none;margin-top:16px;">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-              <span class="section-label" style="margin:0;">SAP INVOIC02_CUSTOMS_RECON IDoc Payload</span>
+              <span class="section-label" style="margin:0;">Schema-Compatible ERP JSON Export (INVOIC02 Format — Not Live SAP)</span>
               <div style="display:flex;gap:6px;">
                 <button class="btn btn-outline btn-sm" id="btnCopySap">Copy JSON</button>
                 <button class="btn btn-ink btn-sm" id="btnDownloadSap">Download JSON</button>

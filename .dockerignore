@@ -1,0 +1,14 @@
+.git
+.github
+.gitignore
+.pytest_cache
+__pycache__/
+*.pyc
+.env
+reports/
+tests/
+postman/
+Dockerfile
+README.md
+run.bat
+server.log

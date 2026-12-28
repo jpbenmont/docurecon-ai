@@ -194,6 +194,52 @@ class TestDocuReconAI(unittest.TestCase):
         self.assertEqual(cop_hs.status_code, 200)
         self.assertIn("3102", cop_hs.json()["answer"])
 
+    def test_11_risk_score_weights_sum_to_100(self):
+        resp = self.client.post("/api/reconcile/sample/BOL_BRSSZ_AOLAD_8841.pdf")
+        self.assertEqual(resp.status_code, 200)
+        risk = resp.json()["fraud_risk"]
+        total_max = sum(f["max_points"] for f in risk["factors"])
+        self.assertEqual(total_max, 100)
+        self.assertEqual(risk["max_score"], 100)
+        self.assertEqual(risk["model"], "deterministic_rule_weights_v1")
+        self.assertGreaterEqual(risk["score"], 0)
+        self.assertLessEqual(risk["score"], 100)
+
+    def test_12_upload_validation_and_batch_error_isolation(self):
+        bad_ext = self.client.post(
+            "/api/reconcile/upload",
+            files={"file": ("payload.exe", b"not allowed", "application/octet-stream")},
+        )
+        self.assertEqual(bad_ext.status_code, 400)
+
+        empty = self.client.post(
+            "/api/reconcile/upload",
+            files={"file": ("empty.txt", b"", "text/plain")},
+        )
+        self.assertEqual(empty.status_code, 400)
+
+        oversized = self.client.post(
+            "/api/reconcile/upload",
+            files={"file": ("huge.txt", b"a" * (10 * 1024 * 1024 + 16), "text/plain")},
+        )
+        self.assertEqual(oversized.status_code, 413)
+
+        # Batch must isolate bad files instead of failing the whole request
+        batch = self.client.post(
+            "/api/reconcile/batch",
+            files=[
+                ("files", ("bad.exe", b"nope", "application/octet-stream")),
+                ("files", ("empty.txt", b"", "text/plain")),
+            ],
+        )
+        self.assertEqual(batch.status_code, 200)
+        self.assertEqual(batch.json()["count"], 0)
+        self.assertEqual(batch.json()["error_count"], 2)
+
+        # Request ID header must be present on API responses
+        h = self.client.get("/api/health")
+        self.assertTrue(len(h.headers.get("X-Request-ID", "")) >= 8)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,20 +1,37 @@
 """
-DocuRecon AI — Production FastAPI Server (v4.0)
-Autonomous Customs Manifest, Hierarchy WCO HS Tariff NLP, UN/LOCODE Seaport,
-ISO 6346 Container Check-Digit, Cargo Valuation & SAP PO Reconciliation.
+DocuRecon — Shipping Manifest & Purchase Order Reconciliation API
+Multilingual PDF/TXT/CSV/JSON document parser, WCO HS TF-IDF lookup,
+UN/LOCODE seaport validator, ISO 6346 check-digit validator, and PO audit ledger.
 """
 
 from contextlib import asynccontextmanager
 import csv
 import io
+import logging
 import os
+import time
+import uuid
 from typing import List
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+logger = logging.getLogger("docurecon")
+
+MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "10")) * 1024 * 1024
+MAX_BATCH_FILES = int(os.getenv("MAX_BATCH_FILES", "20"))
+ALLOWED_EXTENSIONS = {".pdf", ".txt", ".csv", ".json"}
+DEFAULT_ORIGINS = "http://127.0.0.1:8001,http://localhost:8001"
+ALLOWED_ORIGINS = [
+    o.strip() for o in os.getenv("ALLOWED_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()
+]
 
 from engine.database import (
     DB_PATH,
@@ -101,19 +118,53 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="DocuRecon AI — Customs Manifest & ERP Reconciliation Engine",
-    description="Multilingual shipping document parser, WCO HS hierarchy NLP classifier, ISO 6346 validator & SAP PO discrepancy auditor.",
-    version="4.0.0",
+    title="DocuRecon — Shipping Manifest & PO Reconciliation API",
+    description=(
+        "Multilingual shipping document parser, WCO HS TF-IDF lookup, UN/LOCODE port validator, "
+        "ISO 6346 check-digit validator, and deterministic PO discrepancy auditor. "
+        "Note: ERP JSON exports are schema-compatible payloads (no live SAP connection)."
+    ),
+    version="1.0.0",
     lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def request_logging_middleware(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:8]
+    start = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = round((time.perf_counter() - start) * 1000.0, 1)
+    response.headers["X-Request-ID"] = request_id
+    if request.url.path.startswith("/api/"):
+        logger.info("%s %s -> %s (%.1fms) [rid=%s]", request.method, request.url.path, response.status_code, elapsed_ms, request_id)
+    return response
+
+
+def _validate_upload(filename: str, raw: bytes) -> str:
+    safe_name = os.path.basename(filename or "uploaded_manifest.txt")
+    ext = os.path.splitext(safe_name)[1].lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{ext or 'none'}'. Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}.",
+        )
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB upload limit.",
+        )
+    return safe_name
 
 
 class PurchaseOrderIn(BaseModel):
@@ -147,8 +198,8 @@ def health_check():
     meta = get_reference_metadata()
     return {
         "status": "healthy",
-        "service": "DocuRecon AI",
-        "version": "4.0.0",
+        "service": "DocuRecon",
+        "version": "1.0.0",
         "wco_hs_codes": int(meta.get("hs_code_count", 0)),
         "un_seaports": int(meta.get("seaport_count", 0)),
         "purchase_orders": len(list_purchase_orders()),
@@ -243,26 +294,38 @@ def reconcile_sample(filename: str):
 async def reconcile_upload(file: UploadFile = File(...)):
     try:
         raw = await file.read()
-        if not raw:
-            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-        return reconcile_document_bytes(file.filename or "uploaded_manifest.txt", raw, persist=True)
+        safe_name = _validate_upload(file.filename or "uploaded_manifest.txt", raw)
+        return reconcile_document_bytes(safe_name, raw, persist=True)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except HTTPException:
         raise
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+    except Exception:
+        logger.exception("Failed to reconcile upload '%s'", file.filename)
+        raise HTTPException(status_code=500, detail="Failed to parse or reconcile uploaded document.")
 
 
 @app.post("/api/reconcile/batch")
 async def reconcile_batch(files: List[UploadFile] = File(...)):
+    if len(files) > MAX_BATCH_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Batch exceeds maximum of {MAX_BATCH_FILES} files per request.",
+        )
     results = []
+    errors = []
     for f in files:
-        raw = await f.read()
-        if not raw:
-            continue
-        results.append(reconcile_document_bytes(f.filename or "batch_doc.txt", raw, persist=True))
-    return {"count": len(results), "results": results}
+        fname = os.path.basename(f.filename or "batch_doc.txt")
+        try:
+            raw = await f.read()
+            safe_name = _validate_upload(fname, raw)
+            results.append(reconcile_document_bytes(safe_name, raw, persist=True))
+        except HTTPException as he:
+            errors.append({"filename": fname, "status_code": he.status_code, "error": he.detail})
+        except Exception as exc:
+            logger.exception("Batch error on '%s'", fname)
+            errors.append({"filename": fname, "status_code": 500, "error": str(exc)})
+    return {"count": len(results), "error_count": len(errors), "results": results, "errors": errors}
 
 
 @app.post("/api/classify-hs")
@@ -327,6 +390,7 @@ def export_sap_audit(audit_ref: str):
     hs = item["official_validations"].get("hs_code") or {}
     return {
         "SAP_IDOC_TYPE": "INVOIC02_CUSTOMS_RECON",
+        "INTEGRATION_NOTE": "Schema-compatible JSON export payload only; no live SAP RFC/IDoc connection.",
         "AUDIT_HEADER": {
             "AUDIT_REF": item["audit_ref"],
             "AUDITED_AT_UTC": item["audited_at_utc"],
@@ -418,11 +482,7 @@ def serve_root():
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "8001"))
-    host = os.getenv("HOST", "0.0.0.0" if os.getenv("RENDER") else "127.0.0.1")
-    is_render = bool(os.getenv("RENDER"))
-    print("=" * 64)
-    print("  DocuRecon AI v4.0 — Customs Manifest & ERP Reconciliation Engine")
-    print(f"  Dashboard: http://{host}:{port}")
-    print(f"  API Docs : http://{host}:{port}/docs")
-    print("=" * 64)
-    uvicorn.run("app:app", host=host, port=port, reload=not is_render)
+    host = os.getenv("HOST", "127.0.0.1")
+    reload_flag = os.getenv("UVICORN_RELOAD", "false").lower() == "true"
+    logger.info("Starting DocuRecon API v1.0.0 on http://%s:%s (docs: /docs)", host, port)
+    uvicorn.run("app:app", host=host, port=port, reload=reload_flag)
