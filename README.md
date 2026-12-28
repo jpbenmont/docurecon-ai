@@ -13,7 +13,7 @@ A local/demo web application and FastAPI service that parses **text-selectable**
 
 | Component | Real Implementation |
 | :--- | :--- |
-| **Document Parser** (`engine/parser.py`) | Regex + `pypdf` text extraction with EU/US decimal normalization (`5.120,00` and `5,120.00`), KG→MT conversion, and real ISO 6346 check-digit verification. |
+| **Document Parser** (`engine/parser.py`) | Text-selectable PDF/TXT/CSV/JSON parser handling UTF-8-BOM/Latin-1, auto CSV delimiter detection (`,`, `;`, `\t`), US/EU decimals, `KG`/`LBS`→`MT` and `°F`→`°C` conversion, `4–10` digit HS/HTS/NCM prefix normalization, ISO 6346 check-digit math, non-USD currency warnings, and explicit missing-field diagnostics. |
 | **Reference Lookup & Tariff Suggestion** (`engine/tariff_classifier.py`) | SQLite lookup of `6,940` WCO HS codes and `17,647` UN/LOCODE ports, plus a dual Word (1,2) + Char-WB (3,5) TF-IDF similarity ranker for suggesting candidate HS codes. |
 | **PO Reconciliation & Compliance Score** (`engine/reconciler.py`, `engine/risk_scorer.py`) | Compares 8 fields against a stored PO record and calculates a **deterministic 0–100 weighted rule score** whose factor ceilings sum exactly to 100 (`20` freight + `15` cargo valuation + `20` HS tariff + `15` weight + `20` temperature + `10` port/container). |
 | **Dispute Notice Drafts** | Generates plain-text discrepancy/debit-note templates in English, Portuguese, or French. |

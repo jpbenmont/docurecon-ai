@@ -240,6 +240,96 @@ class TestDocuReconAI(unittest.TestCase):
         h = self.client.get("/api/health")
         self.assertTrue(len(h.headers.get("X-Request-ID", "")) >= 8)
 
+    def test_13_real_world_messy_bom_semicolon_lbs_fahrenheit_eur_and_missing_fields(self):
+        # 1. UTF-8-BOM semicolon-delimited CSV with 8-digit HS, bare container ID, weight_kg, EU decimal
+        cd = compute_iso6346_check_digit("MSCU123456")
+        bom_csv = (
+            "\ufeffpo_number;container_no;shipper;pol;pod;hs_code;weight_kg;ocean_freight_usd;cargo_value_usd;currency\n"
+            f"PO-TEST-REAL-1;MSCU123456{cd};Global Foods;BRSSZ;AEJEA;0207.12.00;20.000;4.000,00;42.000,00;USD\n"
+        ).encode("utf-8")
+        self.client.post(
+            "/api/purchase-orders",
+            json={
+                "po_number": "PO-TEST-REAL-1",
+                "vendor_name": "Global Foods Ltd",
+                "commodity": "Frozen Poultry",
+                "hs_code": "020712",
+                "origin_locode": "BRSSZ",
+                "destination_locode": "AEJEA",
+                "approved_weight_mt": 20.0,
+                "approved_freight_usd": 4000.0,
+                "approved_cargo_usd": 42000.0,
+                "max_temp_celsius": -18.0,
+                "incoterms": "CIF",
+            },
+        )
+        try:
+            r_csv = self.client.post(
+                "/api/reconcile/upload",
+                files={"file": ("eu_export.csv", bom_csv, "text/csv")},
+            )
+            self.assertEqual(r_csv.status_code, 200)
+            d_csv = r_csv.json()
+            self.assertEqual(d_csv["extracted"]["hs_code"], "020712")
+            self.assertTrue(d_csv["extracted"]["container_iso6346"]["valid"])
+            self.assertEqual(d_csv["extracted"]["invoiced_freight_usd"], 4000.0)
+            self.assertEqual(d_csv["extracted"]["cargo_value_usd"], 42000.0)
+
+            # 2. US manifest using lbs + Fahrenheit + EUR currency warning
+            us_txt = (
+                "COMMERCIAL INVOICE\n"
+                "PO Ref: PO-TEST-REAL-1\n"
+                f"CNTR: MSCU123456{cd}\n"
+                "Seller: Global Foods\n"
+                "POL: Santos (BRSSZ)\n"
+                "POD: Jebel Ali (AEJEA)\n"
+                "HTS Code: 0207.12.00\n"
+                "Gross Weight: 44,092 lbs\n"
+                "Sea Freight: EUR 4,000.00\n"
+                "Invoice Value: EUR 42,000.00\n"
+                "Reefer Temp: -0.4 F\n"
+            ).encode("utf-8")
+            r_us = self.client.post(
+                "/api/reconcile/upload",
+                files={"file": ("us_eur_mix.txt", us_txt, "text/plain")},
+            )
+            self.assertEqual(r_us.status_code, 200)
+            d_us = r_us.json()
+            self.assertAlmostEqual(d_us["extracted"]["declared_weight_mt"], 20.0, places=1)
+            self.assertAlmostEqual(d_us["extracted"]["reefer_temp_celsius"], -18.0, places=1)
+            self.assertEqual(d_us["extracted"]["parse_diagnostics"]["currency_detected"], "EUR")
+            self.assertTrue(any("EUR" in w for w in d_us["extracted"]["parse_diagnostics"]["warnings"]))
+            self.assertEqual(d_us["action_code"], "HOLD_FOR_AMENDMENT")
+
+            # 3. Missing weight/freight fields flagged explicitly instead of silently defaulting to 0
+            sparse_txt = (
+                "BILL OF LADING\n"
+                "PO Ref: PO-TEST-REAL-1\n"
+                "Seller: Global Foods\n"
+                "POL: BRSSZ\n"
+                "POD: AEJEA\n"
+                "HS Code: 0207.12\n"
+            ).encode("utf-8")
+            r_sp = self.client.post(
+                "/api/reconcile/upload",
+                files={"file": ("sparse.txt", sparse_txt, "text/plain")},
+            )
+            self.assertEqual(r_sp.status_code, 200)
+            d_sp = r_sp.json()
+            missing = d_sp["extracted"]["parse_diagnostics"]["missing_fields"]
+            self.assertIn("declared_weight_mt", missing)
+            self.assertIn("invoiced_freight_usd", missing)
+            self.assertTrue(any(row["variance"] == "Missing Field" for row in d_sp["comparison_rows"]))
+
+            # 4. Malformed JSON returns 400 (never 500)
+            bad_json = self.client.post(
+                "/api/reconcile/upload",
+                files={"file": ("broken.json", b"{not valid json", "application/json")},
+            )
+            self.assertEqual(bad_json.status_code, 400)
+        finally:
+            self.client.delete("/api/purchase-orders/PO-TEST-REAL-1")
+
 
 if __name__ == "__main__":
     unittest.main()

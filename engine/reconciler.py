@@ -188,40 +188,77 @@ def reconcile_document_bytes(filename: str, content: bytes, persist: bool = True
         )
 
     # 4. Cargo Gross Weight Variance (> 1% tolerance)
-    weight_var_mt = round(extracted["declared_weight_mt"] - float(po["approved_weight_mt"]), 2)
-    weight_var_pct = round((weight_var_mt / max(float(po["approved_weight_mt"]), 0.01)) * 100.0, 2)
-    weight_flagged = abs(weight_var_pct) > 1.0
-    if weight_flagged:
-        discrepancies.append(
-            f"Gross cargo weight variance of {weight_var_mt:+.2f} MT ({weight_var_pct:+.1f}%) exceeds 1.0% customs tolerance."
+    diag = extracted.get("parse_diagnostics") or {}
+    missing_fields = set(diag.get("missing_fields") or [])
+    currency_detected = diag.get("currency_detected", "USD")
+    if "declared_weight_mt" in missing_fields:
+        weight_var_mt = 0.0
+        weight_var_pct = 0.0
+        weight_flagged = True
+        discrepancies.append("Gross cargo weight could not be extracted automatically — manual verification required.")
+        rows.append(
+            {
+                "field": "Gross Cargo Weight (MT)",
+                "extracted": "Not Detected",
+                "po_authorized": f"{float(po['approved_weight_mt']):.2f} MT",
+                "variance": "Missing Field",
+                "status": "warn",
+            }
         )
-    rows.append(
-        {
-            "field": "Gross Cargo Weight (MT)",
-            "extracted": f"{extracted['declared_weight_mt']:.2f} MT",
-            "po_authorized": f"{float(po['approved_weight_mt']):.2f} MT",
-            "variance": f"{weight_var_mt:+.2f} MT ({weight_var_pct:+.1f}%)" if weight_flagged else "Within 1% Tolerance",
-            "status": "warn" if weight_flagged else "pass",
-        }
-    )
+    else:
+        weight_var_mt = round(extracted["declared_weight_mt"] - float(po["approved_weight_mt"]), 2)
+        weight_var_pct = round((weight_var_mt / max(float(po["approved_weight_mt"]), 0.01)) * 100.0, 2)
+        weight_flagged = abs(weight_var_pct) > 1.0
+        if weight_flagged:
+            discrepancies.append(
+                f"Gross cargo weight variance of {weight_var_mt:+.2f} MT ({weight_var_pct:+.1f}%) exceeds 1.0% customs tolerance."
+            )
+        rows.append(
+            {
+                "field": "Gross Cargo Weight (MT)",
+                "extracted": f"{extracted['declared_weight_mt']:.2f} MT",
+                "po_authorized": f"{float(po['approved_weight_mt']):.2f} MT",
+                "variance": f"{weight_var_mt:+.2f} MT ({weight_var_pct:+.1f}%)" if weight_flagged else "Within 1% Tolerance",
+                "status": "warn" if weight_flagged else "pass",
+            }
+        )
 
     # 5. Ocean Freight & Unapproved Surcharges
-    freight_var_usd = round(extracted["invoiced_freight_usd"] - float(po["approved_freight_usd"]), 2)
-    freight_var_pct = round((freight_var_usd / max(float(po["approved_freight_usd"]), 1.0)) * 100.0, 1)
-    freight_flagged = freight_var_usd > 50.0
-    if freight_flagged:
-        discrepancies.append(
-            f"Unapproved carrier freight surcharge of +${freight_var_usd:,.2f} USD (+{freight_var_pct}%) above contracted PO rate."
+    if "invoiced_freight_usd" in missing_fields:
+        freight_var_usd = 0.0
+        freight_var_pct = 0.0
+        freight_flagged = True
+        discrepancies.append("Ocean freight charge could not be extracted automatically — manual verification required.")
+        rows.append(
+            {
+                "field": "Ocean Freight Charge (USD)",
+                "extracted": "Not Detected",
+                "po_authorized": f"${float(po['approved_freight_usd']):,.2f}",
+                "variance": "Missing Field",
+                "status": "warn",
+            }
         )
-    rows.append(
-        {
-            "field": "Ocean Freight Charge (USD)",
-            "extracted": f"${extracted['invoiced_freight_usd']:,.2f}",
-            "po_authorized": f"${float(po['approved_freight_usd']):,.2f}",
-            "variance": f"+${freight_var_usd:,.2f} Overcharge" if freight_flagged else "Contract Rate Match",
-            "status": "fail" if freight_flagged else "pass",
-        }
-    )
+    else:
+        freight_var_usd = round(extracted["invoiced_freight_usd"] - float(po["approved_freight_usd"]), 2)
+        freight_var_pct = round((freight_var_usd / max(float(po["approved_freight_usd"]), 1.0)) * 100.0, 1)
+        freight_flagged = freight_var_usd > 50.0
+        if currency_detected not in ("USD", "UNKNOWN"):
+            discrepancies.append(
+                f"Document currency is '{currency_detected}' while PO is in USD — verify FX rate before settling freight/cargo."
+            )
+        if freight_flagged:
+            discrepancies.append(
+                f"Unapproved carrier freight surcharge of +${freight_var_usd:,.2f} USD (+{freight_var_pct}%) above contracted PO rate."
+            )
+        rows.append(
+            {
+                "field": "Ocean Freight Charge (USD)",
+                "extracted": f"${extracted['invoiced_freight_usd']:,.2f}" if currency_detected in ("USD", "UNKNOWN") else f"{currency_detected} {extracted['invoiced_freight_usd']:,.2f}",
+                "po_authorized": f"${float(po['approved_freight_usd']):,.2f}",
+                "variance": "FX Check Needed" if currency_detected not in ("USD", "UNKNOWN") else (f"+${freight_var_usd:,.2f} Overcharge" if freight_flagged else "Contract Rate Match"),
+                "status": "warn" if currency_detected not in ("USD", "UNKNOWN") else ("fail" if freight_flagged else "pass"),
+            }
+        )
 
     # 6. Cargo Valuation (FOB/CIF) Invoice Fraud Check (> 1.5% tolerance when both present)
     po_cargo_usd = float(po.get("approved_cargo_usd") or 0.0)

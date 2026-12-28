@@ -1,9 +1,8 @@
 """
-DocuRecon AI — Hierarchy-Aware Multilingual WCO HS Tariff Classifier (v4.0)
-Combines official 6-digit WCO Harmonized System subheadings with their parent
-4-digit headings and 2-digit chapters from SQLite, then trains a dual
-Word (1,2) + Char-WB (3,5) TF-IDF semantic cosine ensemble with EN/PT/FR
-trade synonym normalization and automatic scikit-learn version guarding.
+DocuRecon — Hierarchy-Aware Multilingual WCO HS Tariff Lookup
+Combines official 6-digit WCO Harmonized System subheadings with parent 4-digit
+headings and 2-digit chapters from SQLite using a dual Word (1,2) + Char-WB (3,5)
+TF-IDF cosine similarity ranker with EN/PT/FR trade synonym normalization.
 """
 
 import os
